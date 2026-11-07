@@ -411,6 +411,11 @@ public enum ImageSanitizer {
         }
     }
 
+    // Suggested palettes are optional and can contain a user-supplied name.
+    private static let safePNGAncillaryChunks: Set<String> = [
+        "bKGD", "cHRM", "gAMA", "hIST", "iCCP", "pHYs", "sBIT", "sRGB", "tRNS"
+    ]
+
     private static func copyPNGWithoutPersonalMetadata(from inputURL: URL, to outputURL: URL) throws {
         let data: Data
         do {
@@ -424,9 +429,6 @@ public enum ImageSanitizer {
             throw ImageSanitizerError.copyFailed("The PNG signature is invalid.")
         }
 
-        let safeAncillaryChunks: Set<String> = [
-            "bKGD", "cHRM", "gAMA", "hIST", "iCCP", "pHYs", "sBIT", "sPLT", "sRGB", "tRNS"
-        ]
         var output = Data(signature)
         var offset = signature.count
         var sawHeader = false
@@ -459,7 +461,7 @@ public enum ImageSanitizer {
             }
 
             let isCritical = typeBytes.first.map { ($0 & 0x20) == 0 } ?? false
-            if isCritical || safeAncillaryChunks.contains(type) {
+            if isCritical || safePNGAncillaryChunks.contains(type) {
                 output.append(contentsOf: data[offset..<chunkEnd])
             }
 
@@ -491,9 +493,7 @@ public enum ImageSanitizer {
             throw ImageSanitizerError.verificationFailed("The PNG file is incomplete.")
         }
 
-        var allowedAncillary: Set<String> = [
-            "bKGD", "cHRM", "gAMA", "hIST", "iCCP", "pHYs", "sBIT", "sPLT", "sRGB", "tRNS"
-        ]
+        var allowedAncillary = safePNGAncillaryChunks
         if allowOrientationExif {
             allowedAncillary.insert("eXIf")
         }

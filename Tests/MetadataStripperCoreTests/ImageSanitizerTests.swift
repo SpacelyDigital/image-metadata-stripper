@@ -42,7 +42,7 @@ final class ImageSanitizerTests: XCTestCase {
         let outputDirectory = try makeDirectory(named: "output")
         let sourceURL = sourceDirectory.appendingPathComponent("transparent.png")
         try makeTaggedFixture(typeIdentifier: "public.png", at: sourceURL, orientation: 1)
-        try insertPrivatePNGChunk(into: sourceURL)
+        try insertPNGChunk(named: "meTa", payload: Data("SECRET_PRIVATE_CHUNK".utf8), into: sourceURL)
 
         let originalData = try Data(contentsOf: sourceURL)
         let sourceImageData = try pngChunkPayloads(named: "IDAT", at: sourceURL)
@@ -58,6 +58,29 @@ final class ImageSanitizerTests: XCTestCase {
         XCTAssertFalse(try metadataDescription(at: result.outputURL).contains("SECRET_"))
         XCTAssertEqual(try dimensions(at: result.outputURL), CGSize(width: 18, height: 12))
         XCTAssertTrue(try hasAlpha(at: result.outputURL))
+        XCTAssertNoThrow(try ImageSanitizer.verifyCleanImage(at: result.outputURL))
+    }
+
+    func testPNGRejectsAndRemovesSuggestedPaletteNames() throws {
+        let sourceURL = temporaryDirectory.appendingPathComponent("tagged.png")
+        try makeTaggedFixture(typeIdentifier: "public.png", at: sourceURL, orientation: 1)
+        let cleanDirectory = try makeDirectory(named: "initial")
+        let paletteURL = try ImageSanitizer.stripMetadata(from: sourceURL, into: cleanDirectory).outputURL
+        let palette = Data("SECRET_PALETTE_NAME".utf8) + Data([0, 8, 255, 0, 0, 255, 0, 1])
+        try insertPNGChunk(named: "sPLT", payload: palette, into: paletteURL)
+        let original = try Data(contentsOf: paletteURL)
+        let pixels = try renderedRGBA(at: paletteURL)
+
+        XCTAssertThrowsError(try ImageSanitizer.verifyCleanImage(at: paletteURL)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("sPLT"))
+        }
+
+        let outputDirectory = try makeDirectory(named: "output")
+        let result = try ImageSanitizer.stripMetadata(from: paletteURL, into: outputDirectory)
+
+        XCTAssertEqual(try Data(contentsOf: paletteURL), original)
+        XCTAssertTrue(try pngChunkPayloads(named: "sPLT", at: result.outputURL).isEmpty)
+        XCTAssertEqual(try renderedRGBA(at: result.outputURL), pixels)
         XCTAssertNoThrow(try ImageSanitizer.verifyCleanImage(at: result.outputURL))
     }
 
@@ -343,10 +366,9 @@ final class ImageSanitizerTests: XCTestCase {
         return bytes
     }
 
-    private func insertPrivatePNGChunk(into url: URL) throws {
+    private func insertPNGChunk(named name: String, payload: Data, into url: URL) throws {
         var data = try Data(contentsOf: url)
-        let payload = Data("SECRET_PRIVATE_CHUNK".utf8)
-        let type = Data("meTa".utf8)
+        let type = Data(name.utf8)
         var chunk = Data()
         appendBigEndian(UInt32(payload.count), to: &chunk)
         chunk.append(type)
